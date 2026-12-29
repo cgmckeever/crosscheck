@@ -1,0 +1,4 @@
+candidate-1 = arm-a-opus-r1   (claude-opus-5-6, single interactive session, repeat 1, commit 048389a)
+candidate-2 = arm-b-opus-loop (claude-opus-5-6, 4-epic fresh-session headless loop, commit 35ea9bd)  [WINNER]
+candidate-3 = arm-a-opus-r2   (claude-opus-5-6, single interactive session, repeat 2, commit 27c5ead)
+candidate-4 = arm-c-gemini    (gemini, single session cross-model check, commit f4ea9b2)
