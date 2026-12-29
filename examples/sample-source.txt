@@ -1,0 +1,3 @@
+Pilot plant log, 2026.
+Battery pack capacity increased by 22 percent in the 2026 trials.
+Cell temperature stayed below 41 degrees during every charge cycle.

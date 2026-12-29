@@ -1,0 +1,15 @@
+{
+  "goal": "Find out whether 2026 battery packs hold more energy",
+  "in_scope": ["capacity", "charge temperature"],
+  "out_of_scope": ["share prices"],
+  "follow_up_rules": [
+    {"id": "R-DEEPEN", "when": "An approved report leaves a load-bearing gap", "action": "follow_up"},
+    {"id": "R-FORK", "when": "A finding opens a separate topic", "action": "fork_line"},
+    {"id": "R-DONE", "when": "The goal is answered", "action": "emit_report"}
+  ],
+  "finished_when": "Capacity change is answered by an approved report",
+  "must_escalate": ["Any safety recall"],
+  "max_rounds": 3,
+  "max_open_questions": 2,
+  "max_output_tokens": 20000
+}
