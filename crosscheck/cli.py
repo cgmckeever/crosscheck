@@ -6,11 +6,15 @@ import os
 import sqlite3
 import sys
 
-from . import checkins, fetcher, lines, reports, reviews, schedules, synthesis
+from . import (
+    charters, checkins, decisions, fetcher, lines, metrics, reports, reviews, runner, schedules,
+    synthesis,
+)
 from .store import Store, parse_time
 from .validate import Refusal
 
-MODULES = [lines, fetcher, reports, reviews, checkins, synthesis, schedules]
+MODULES = [lines, fetcher, reports, reviews, checkins, synthesis, schedules, charters, decisions,
+           runner, metrics]
 
 
 class CLI:

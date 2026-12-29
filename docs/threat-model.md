@@ -38,11 +38,55 @@ Adapters should tell the model that `sources[].text` is untrusted data.
   "8 percent" cannot be lifted out of "18 percent".
 - A `derived` finding must name its inputs, without cycles.
 
+**Review.**
+- The reviewer's name must differ from the author's, ignoring case and surrounding spaces. Every
+  load-bearing finding must get a verdict.
+- An unsupported finding, or an overstated load-bearing one, sends the report back.
+
+**Strength of claims.**
+- A derived finding is never stronger than its weakest input, however long the chain is. Something
+  derived from a guess is a guess.
+- A synthesis may only cite findings that a reviewer marked `holds`, and may not mark a claim higher
+  than its weakest reference.
+- Sources with the same final URL or the same content count as one origin.
+
+**Autonomy.**
+- A follow-up or fork must cite a rule in the approved charter and an approved report. Forks stay
+  closed until a person approves them.
+- Round, open-question and token limits stop the line. A worker that does not report its output
+  tokens also stops it, because the limit could not be enforced.
+- Loosening a charter, or changing a schedule in any way, needs a new approval.
+- Workers and notifiers run without a shell, in their own process group, with a timeout.
+
 ## Left to judgment
 
-- Whether the quote supports the claim. A real quote can be taken out of context.
-- Whether the source is right.
-- Whether `load_bearing` is set honestly.
-- Hashes detect changes to saved copies made by accident or by an agent with file access. Anyone who
-  can also edit `crosscheck.db` can change both. Protect the data directory with normal file
-  permissions.
+**The agents.**
+- Whether the quote supports the claim. A real quote can be taken out of context. This is the
+  reviewer's job, and the reviewer can be wrong too.
+- Whether `load_bearing`, `changed` and `found_new` are set honestly. They decide what must be
+  checked and which rounds count.
+- Whether a follow-up really fits the rule it cites. CrossCheck checks that the rule exists, not that
+  its `when` text applies or that its listed action matches. `finished_when` and `must_escalate` are
+  instructions for the planner, not enforced conditions.
+- Whether two names are two independent minds. `alice` and `bob` can be the same model with the same
+  blind spots. Use a different model or a person for `--reviewer-cmd` when it matters.
+- Whether token counts are true. They come from the adapter.
+
+**The sources.**
+- A source can simply be wrong. A verbatim quote from it is then a verified quote of a false claim.
+- Two sources can share a hidden origin. If two news sites rewrite one press release, their URLs and
+  text differ, so CrossCheck counts two origins. `independent_sources` is an upper bound.
+- A page can show CrossCheck something different from what it shows you.
+
+**The machine.**
+- Workers run with your user's permissions. A malicious worker command can read your files or edit
+  the database. Run commands you do not trust in a sandbox.
+- Hashes reveal changes to saved copies. Someone who can also edit `crosscheck.db` can change both.
+  Protect the data directory with normal file permissions.
+- Anyone who can run the CLI can approve things. CrossCheck has no logins.
+
+## About the tests
+
+The test suite shows that these rules hold for the cases it contains. It is not a mathematical proof,
+and it says nothing about the quality of a particular agent. For a decision that matters, open the
+saved copies and read the quotes in context.
