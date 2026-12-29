@@ -1,0 +1,4 @@
+.crosscheck/
+__pycache__/
+*.pyc
+.venv/
