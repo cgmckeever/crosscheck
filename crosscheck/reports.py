@@ -2,12 +2,12 @@
 
 import graphlib
 import hashlib
-import json
 import re
 from datetime import date
 from pathlib import Path
 
 from .errors import CrossCheckError
+from .schema import choice, strings, text
 from .scrub import REDACTED, TRUNCATED
 
 MARKS = ("sourced", "derived", "guess")
@@ -15,34 +15,8 @@ CONFIDENCE_LEVELS = ("low", "medium", "high")
 MIN_QUOTE_CHARS = 12
 
 
-def load_json_object(path: str) -> dict:
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise CrossCheckError(f"cannot read {path}: {exc.strerror or exc}") from None
-    except (ValueError, RecursionError) as exc:
-        raise CrossCheckError(f"{path} is not valid UTF-8 JSON: {exc}") from None
-    if not isinstance(data, dict):
-        raise CrossCheckError(f"{path} must contain a JSON object")
-    return data
-
-
 def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
-
-
-def _text(obj: dict, key: str, where: str) -> str:
-    value = obj.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise CrossCheckError(f"{where}: `{key}` must be a non-empty string")
-    return value
-
-
-def _choice(obj: dict, key: str, allowed: tuple[str, ...], where: str) -> str:
-    value = obj.get(key)
-    if value not in allowed:
-        raise CrossCheckError(f"{where}: `{key}` must be one of {', '.join(allowed)}")
-    return value
 
 
 def validate_report(data: dict, sources: dict[str, tuple[Path, str]]) -> dict:
@@ -51,23 +25,20 @@ def validate_report(data: dict, sources: dict[str, tuple[Path, str]]) -> dict:
     Returns only the recognized fields, so nothing unchecked (say, a quote
     attached to a guess) is stored or rendered next to verified content.
     """
-    report = {key: _text(data, key, "report") for key in ("question", "answer")}
+    report = {key: text(data, key, "report") for key in ("question", "answer")}
     raw_findings = data.get("findings")
     if not isinstance(raw_findings, list) or not raw_findings:
         raise CrossCheckError("report: `findings` must be a non-empty list")
-    report["confidence"] = _choice(data, "confidence", CONFIDENCE_LEVELS, "report")
-    report["confidence_why"] = _text(data, "confidence_why", "report")
-    not_found = data.get("not_found")
-    if not isinstance(not_found, list) or not all(isinstance(item, str) for item in not_found):
-        raise CrossCheckError("report: `not_found` must be a list of strings")
-    report["not_found"] = not_found
-    report["next_task"] = _text(data, "next_task", "report")
+    report["confidence"] = choice(data, "confidence", CONFIDENCE_LEVELS, "report")
+    report["confidence_why"] = text(data, "confidence_why", "report")
+    report["not_found"] = strings(data, "not_found", "report")
+    report["next_task"] = text(data, "next_task", "report")
 
     findings: dict[str, dict] = {}
     for position, raw in enumerate(raw_findings, start=1):
         if not isinstance(raw, dict):
             raise CrossCheckError(f"finding #{position} must be an object")
-        finding_id = _text(raw, "id", f"finding #{position}")
+        finding_id = text(raw, "id", f"finding #{position}")
         if finding_id in findings:
             raise CrossCheckError(f"duplicate finding id: {finding_id}")
         findings[finding_id] = _validate_finding(raw, finding_id, sources)
@@ -80,8 +51,8 @@ def _validate_finding(raw: dict, finding_id: str, sources: dict[str, tuple[Path,
     where = f"finding {finding_id}"
     finding = {
         "id": finding_id,
-        "claim": _text(raw, "claim", where),
-        "mark": _choice(raw, "mark", MARKS, where),
+        "claim": text(raw, "claim", where),
+        "mark": choice(raw, "mark", MARKS, where),
         "load_bearing": raw.get("load_bearing"),
     }
     if not isinstance(finding["load_bearing"], bool):
@@ -89,7 +60,7 @@ def _validate_finding(raw: dict, finding_id: str, sources: dict[str, tuple[Path,
 
     if finding["mark"] == "sourced":
         for key in ("source_id", "read_date", "quote"):
-            finding[key] = _text(raw, key, where)
+            finding[key] = text(raw, key, where)
         _check_date(finding["read_date"], where)
         if finding["source_id"] not in sources:
             raise CrossCheckError(f"{where}: source {finding['source_id']} is not from this task")
@@ -103,7 +74,7 @@ def _validate_finding(raw: dict, finding_id: str, sources: dict[str, tuple[Path,
         ):
             raise CrossCheckError(f"{where}: `derived_from` must be a non-empty list of finding ids")
         finding["derived_from"] = parents
-        finding["derivation"] = _text(raw, "derivation", where)
+        finding["derivation"] = text(raw, "derivation", where)
     return finding
 
 
@@ -147,10 +118,10 @@ def _check_derivations(findings: dict[str, dict]) -> None:
         raise CrossCheckError(f"circular derivation: {' -> '.join(exc.args[1])}") from None
 
 
-def _inline(text: str) -> str:
+def _inline(value: str) -> str:
     """Flatten to one line and neutralize HTML, links, images and code spans."""
-    text = normalize(text).replace("&", "&amp;").replace("<", "&lt;")
-    return re.sub(r"([\\`\[\]])", r"\\\1", text)
+    value = normalize(value).replace("&", "&amp;").replace("<", "&lt;")
+    return re.sub(r"([\\`\[\]])", r"\\\1", value)
 
 
 def _block(text: str) -> list[str]:

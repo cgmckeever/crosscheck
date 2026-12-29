@@ -19,6 +19,9 @@ class InitTests(CliTestCase):
             ["line", "close", "x"], ["task", "list"], ["task", "show", "x"],
             ["task", "create", "--line", "x", "--question", "Q", "--decision-for", "D"],
             ["fetch", "x", "http://10.0.0.1/"], ["report", "submit", "x", "none.json"],
+            ["review", "submit", "x", "none.json", "--reviewer", "bob"], ["checkin", "list"],
+            ["checkin", "approve", "x", "--action", "drop"], ["synth", "due", "x"],
+            ["synth", "submit", "x", "none.json", "--author", "eve"],
         ):
             with self.subTest(args=args):
                 self.refused(*args)

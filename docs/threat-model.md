@@ -52,6 +52,15 @@ is scrubbed: URLs and report text are stored as given, so keep secrets out of th
   whitespace.
 - A `derived` finding must name existing findings, without cycles.
 - A report needs an author, and a refused report changes nothing.
+- A reviewer cannot have the same name as the report's author (ignoring case and
+  surrounding spaces), and must give a verdict on every load-bearing finding.
+- A report with an unsupported finding, or an overstated load-bearing one, is
+  returned.
+- A synthesis can cite only findings from approved reports whose verdict is
+  `holds`. It cannot mark a claim more strongly than its weakest citation, and
+  anything derived from a guess counts as a guess.
+- Sources with the same final URL or identical saved bytes count as one origin,
+  including through a chain of such matches.
 
 ## What rests on agents and people
 
@@ -65,8 +74,27 @@ is scrubbed: URLs and report text are stored as given, so keep secrets out of th
 - **Local access.** Hashes catch edits to saved files. Someone who can also edit
   `crosscheck.db` can change the hash to match.
 
-Independent review of reports is planned to address the first three. Until then,
-treat a `submitted` report as checked for quotation only.
+## What the Source-Checker can miss
+
+Review puts a second reader on the first three points above. It does not settle
+them.
+
+- **A source that is itself wrong.** The reviewer compares the claim with the
+  saved copy. If the page is false, a faithful claim still earns `holds`. The
+  required `counter_search_note` asks the reviewer to look for contrary evidence,
+  but nothing checks that they did.
+- **Two sources with a hidden shared origin.** Two articles that rewrite one press
+  release have different URLs and different bytes, so they count as two origins.
+  Even a changed date or advert on a mirrored page is enough. Read
+  `independent_sources` as an upper bound, and an empty `single_source_warnings`
+  as "no duplicate found", not as proof of independence.
+- **A reviewer who is not independent.** Two names can belong to one person, or to
+  two agents running the same model with the same blind spots.
+- **Unchecked support.** Only load-bearing findings must be checked. A derived
+  finding can hold while a finding it rests on was never checked, so reviewers
+  should check the parents too.
+- **`could_not_check` does not block approval.** It sets `needs_escalation`, which
+  someone has to act on. Such a finding cannot be cited in a synthesis.
 
 The tests exercise these rules on known cases. They are not a proof that no
 bypass exists.

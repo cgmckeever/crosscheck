@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import commands
+from . import checkins, commands, reviews, synthesis
 from .clock import parse_now
 from .errors import CrossCheckError
 from .store import Store
@@ -22,6 +22,16 @@ def _byte_count(value: str) -> int:
         number = 0
     if not 1 <= number <= MAX_BYTE_CAP:
         raise argparse.ArgumentTypeError(f"must be an integer from 1 to {MAX_BYTE_CAP}")
+    return number
+
+
+def _positive(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be an integer of at least 1")
     return number
 
 
@@ -103,6 +113,39 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--author", help="overrides the task's author")
     p.add_argument("--changed", action=argparse.BooleanOptionalAction, default=True,
                    help="whether the answer changed since the last report (default: changed)")
+
+    review = add_group("review", "review submitted reports")
+    p = add(review, "submit", "approve or return a task's submitted report",
+            lambda s, now, a: reviews.review_submit(
+                s, now, task_id=a.task_id, reviewer=a.reviewer, review_file=a.review_file))
+    p.add_argument("task_id", metavar="TASK_ID")
+    p.add_argument("review_file", metavar="REVIEW_JSON")
+    p.add_argument("--reviewer", required=True, help="must differ from the report's author")
+
+    checkin = add_group("checkin", "inspect and resolve check-ins")
+    p = add(checkin, "list", "list check-ins, oldest first",
+            lambda s, now, a: checkins.checkin_list(s, a.line, a.status))
+    p.add_argument("--line", metavar="LINE_ID")
+    p.add_argument("--status", choices=("open", "resolved"))
+    p = add(checkin, "approve", "resolve an open check-in",
+            lambda s, now, a: checkins.checkin_approve(
+                s, now, checkin_id=a.checkin_id, action=a.action, note=a.note))
+    p.add_argument("checkin_id", metavar="CHECKIN_ID")
+    p.add_argument("--action", required=True, choices=("continue", "approve", "drop"))
+    p.add_argument("--note")
+
+    synth = add_group("synth", "roll up approved reports")
+    p = add(synth, "due", "say whether a line needs a new synthesis",
+            lambda s, now, a: synthesis.synth_due(s, a.line_id, a.threshold))
+    p.add_argument("line_id", metavar="LINE_ID")
+    p.add_argument("--threshold", type=_positive, default=3, metavar="N",
+                   help="newly approved reports that make one due (default: 3)")
+    p = add(synth, "submit", "verify and store a synthesis",
+            lambda s, now, a: synthesis.synth_submit(
+                s, now, line_id=a.line_id, author=a.author, synth_file=a.synth_file))
+    p.add_argument("line_id", metavar="LINE_ID")
+    p.add_argument("synth_file", metavar="SYNTH_JSON")
+    p.add_argument("--author", required=True)
     return parser
 
 
@@ -130,6 +173,9 @@ def _print_human(result: dict) -> None:
         if isinstance(value, list):
             print(f"{key}: {len(value)}")
             for item in value:
+                if not isinstance(item, dict):
+                    print(f"  - {_plain(item)}")
+                    continue
                 print("  - " + "\n    ".join(f"{k}: {_plain(v)}" for k, v in item.items()))
         elif isinstance(value, dict):
             print(f"{key}:")

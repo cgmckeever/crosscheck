@@ -113,3 +113,83 @@ class FixtureServer:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+
+
+def sourced(finding_id, source_id, load_bearing=True):
+    return {"id": finding_id, "claim": f"Claim {finding_id}", "mark": "sourced",
+            "load_bearing": load_bearing, "source_id": source_id,
+            "read_date": "2026-12-29", "quote": QUOTE}
+
+
+def guess(finding_id, load_bearing=False):
+    return {"id": finding_id, "claim": f"Claim {finding_id}", "mark": "guess",
+            "load_bearing": load_bearing}
+
+
+def derived(finding_id, *parents, load_bearing=False):
+    return {"id": finding_id, "claim": f"Claim {finding_id}", "mark": "derived",
+            "load_bearing": load_bearing, "derived_from": list(parents), "derivation": "So."}
+
+
+class PipelineTestCase(CliTestCase):
+    """An open line, plus shortcuts through fetch, report and review.
+
+    /a and /mirror serve identical bytes; /to-c redirects to /c; /b, /c and /d
+    are distinct documents. Every document contains QUOTE.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        routes = {f"/{name}": (200, {}, f"{name}: {DOC}".encode()) for name in "abcd"}
+        routes["/mirror"] = routes["/a"]
+        routes["/to-c"] = (302, {"Location": "/c"}, b"")
+        cls.routes = routes
+        cls.server = FixtureServer(routes)
+        cls.addClassCleanup(cls.server.close)
+
+    def setUp(self):
+        super().setUp()
+        self.ok("init")
+        self.line_id = self.new_line()
+
+    def new_line(self):
+        return self.ok("line", "create", "--title", "T", "--goal", "G")["line_id"]
+
+    def task(self, author="alice", line_id=None):
+        return self.ok("task", "create", "--line", line_id or self.line_id, "--question", "Q?",
+                       "--decision-for", "D", "--author", author)["task_id"]
+
+    def source(self, task_id, path="/a"):
+        url = self.server.base + path
+        return self.ok("fetch", task_id, url, "--allow-loopback")["source_id"]
+
+    def submit(self, task_id, findings, next_task="none needed"):
+        report = {"question": "Q?", "answer": "A.", "findings": findings, "confidence": "low",
+                  "confidence_why": "Test", "not_found": [], "next_task": next_task}
+        return self.ok("report", "submit", task_id, self.write_json(report))["report_id"]
+
+    @staticmethod
+    def review_body(verdicts, **changes):
+        checks = [{"finding_id": k, "verdict": v, "note": ""} for k, v in verdicts.items()]
+        return {"checks": checks, "counter_search_note": "Searched.", "overall_note": "",
+                **changes}
+
+    def review(self, task_id, verdicts, reviewer="bob", **changes):
+        path = self.write_json(self.review_body(verdicts, **changes), "review.json")
+        return self.ok("review", "submit", task_id, "--reviewer", reviewer, path)
+
+    def approved(self, findings=None, author="alice", line_id=None, next_task="none needed",
+                 **changes):
+        """Submit and approve a report in which every finding holds."""
+        task_id = self.task(author, line_id)
+        findings = findings or [guess("G")]
+        report_id = self.submit(task_id, findings, next_task)
+        self.last_review = self.review(task_id, {f["id"]: "holds" for f in findings}, **changes)
+        self.assertEqual(self.last_review["report_status"], "approved")
+        return report_id
+
+    def sql(self, statement, *values):
+        from crosscheck.store import Store
+
+        with Store.open(self.root) as store:
+            return [dict(row) for row in store.conn.execute(statement, values)]

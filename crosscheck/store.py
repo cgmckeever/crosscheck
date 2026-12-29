@@ -61,9 +61,81 @@ SCHEMA = (
         body_json TEXT NOT NULL,
         created_at TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS reviews (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        review_id TEXT NOT NULL UNIQUE,
+        report_id TEXT NOT NULL REFERENCES reports(report_id),
+        reviewer TEXT NOT NULL,
+        report_status TEXT NOT NULL CHECK (report_status IN ('approved', 'returned')),
+        needs_escalation INTEGER NOT NULL,
+        single_source_warnings_json TEXT NOT NULL,
+        body_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS checkins (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        checkin_id TEXT NOT NULL UNIQUE,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        task_id TEXT REFERENCES tasks(task_id),
+        report_id TEXT REFERENCES reports(report_id),
+        schedule_id TEXT,
+        kind TEXT NOT NULL CHECK (kind IN
+            ('decision', 'info', 'limit_rounds', 'limit_tokens', 'empty_rounds',
+             'fork_approval', 'unanswered_decisions', 'escalation', 'worker_failed')),
+        status TEXT NOT NULL CHECK (status IN ('open', 'resolved')),
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        action TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+    )""",
+    # last_review_seq: the newest review when the synthesis was made. Approvals
+    # after it are new material for the next synthesis.
+    """CREATE TABLE IF NOT EXISTS syntheses (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        synth_id TEXT NOT NULL UNIQUE,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        author TEXT NOT NULL,
+        body_json TEXT NOT NULL,
+        independent_sources_json TEXT NOT NULL,
+        overlapping_authors_json TEXT NOT NULL,
+        last_review_seq INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    # No command creates schedules or charters yet. They exist because resolving
+    # a check-in must be able to resume the one and reset the other's counters.
+    """CREATE TABLE IF NOT EXISTS schedules (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        schedule_id TEXT NOT NULL UNIQUE,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        question TEXT NOT NULL,
+        decision_for TEXT NOT NULL,
+        cadence TEXT NOT NULL CHECK (cadence IN ('daily', 'weekly', 'monthly')),
+        at TEXT NOT NULL,
+        weekday INTEGER NOT NULL DEFAULT 0,
+        day INTEGER NOT NULL DEFAULT 1,
+        pause_after INTEGER NOT NULL DEFAULT 3,
+        status TEXT NOT NULL CHECK (status IN ('pending_approval', 'active', 'paused')),
+        pause_reason TEXT,
+        last_run_at TEXT,
+        next_due_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS charters (
+        line_id TEXT PRIMARY KEY REFERENCES lines(line_id),
+        status TEXT NOT NULL CHECK (status IN ('pending_approval', 'active', 'paused')),
+        body_json TEXT NOT NULL,
+        rounds_since_checkin INTEGER NOT NULL DEFAULT 0,
+        output_tokens_since_checkin INTEGER NOT NULL DEFAULT 0,
+        empty_rounds_streak INTEGER NOT NULL DEFAULT 0,
+        token_limit_tripped INTEGER NOT NULL DEFAULT 0
+    )""",
     "CREATE INDEX IF NOT EXISTS tasks_by_line ON tasks(line_id)",
     "CREATE INDEX IF NOT EXISTS sources_by_task ON sources(task_id)",
     "CREATE INDEX IF NOT EXISTS reports_by_task ON reports(task_id)",
+    "CREATE INDEX IF NOT EXISTS reviews_by_report ON reviews(report_id)",
+    "CREATE INDEX IF NOT EXISTS checkins_by_line ON checkins(line_id)",
 )
 
 

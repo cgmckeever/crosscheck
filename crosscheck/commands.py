@@ -9,7 +9,8 @@ from datetime import datetime
 from . import fetcher
 from .clock import format_utc
 from .errors import CrossCheckError
-from .reports import load_json_object, render_markdown, validate_report
+from .reports import render_markdown, validate_report
+from .schema import load_json_object
 from .scrub import TRUNCATED, scrub
 from .store import Store, new_file, new_id
 

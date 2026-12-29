@@ -7,9 +7,9 @@ copy. Each claim is marked as `sourced`, `derived` or `guess`.
 
 It is Python standard library plus SQLite, with no runtime dependencies.
 
-**Available now:** lines, tasks, the safe fetcher, and quote-verified reports.
-Independent review, synthesis, scheduling and the autonomous runner are planned
-and not implemented yet.
+**Available now:** lines, tasks, the safe fetcher, quote-verified reports,
+independent review, check-ins and synthesis. Scheduling and the autonomous runner
+are planned and not implemented yet.
 
 ## Concepts
 
@@ -18,6 +18,12 @@ and not implemented yet.
 - **Source:** a saved copy of a URL, size-capped, scrubbed of secrets and locked
   by SHA-256. Only `crosscheck fetch` writes these.
 - **Report:** an answer made of findings, checked mechanically on submission.
+- **Review:** a second person or agent checks the findings and approves or returns
+  the report.
+- **Check-in:** an item waiting for a person, such as an approved report's
+  proposed next task.
+- **Synthesis:** a rollup of approved reports that cannot make a claim stronger
+  than the findings behind it.
 
 ## Install
 
@@ -71,6 +77,26 @@ difference is refused. Saved copies are raw, so a quote from an HTML page must
 include any markup that falls inside it. Fields the schema does not define are
 dropped, not stored. A task takes a new report only after its last one is
 returned.
+
+Someone other than the author then reviews it. Every load-bearing finding needs a
+check:
+
+```json
+{
+  "checks": [{"finding_id": "F1", "verdict": "holds", "note": "Matches in context"}],
+  "counter_search_note": "Looked for reports of a decline and found none",
+  "overall_note": ""
+}
+```
+
+```sh
+python3 -m crosscheck review submit TASK_ID review.json --reviewer bob
+python3 -m crosscheck checkin list --status open
+python3 -m crosscheck checkin approve CHECKIN_ID --action approve --note "Proceed"
+python3 -m crosscheck synth due LINE_ID
+```
+
+[docs/cli.md](docs/cli.md) describes every command, including the synthesis format.
 
 ## Behavior shared by all commands
 

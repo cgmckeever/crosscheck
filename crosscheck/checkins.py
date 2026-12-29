@@ -1,0 +1,105 @@
+"""Check-ins: items waiting for a person, and what resolving them does."""
+
+import sqlite3
+from datetime import datetime
+
+from .clock import format_utc
+from .errors import CrossCheckError
+from .schedules import next_slot
+from .store import Store, new_id
+
+# Kinds opened when a line is halted; `continue` lifts the halt.
+HALT_KINDS = ("limit_rounds", "limit_tokens", "empty_rounds", "escalation", "worker_failed")
+LINE_PAUSED = "line_paused_or_limit"
+UNANSWERED = "unanswered_decisions"
+
+
+def open_checkin(
+    store: Store, now: datetime, *, line_id: str, kind: str, title: str, summary: str,
+    task_id: str | None = None, report_id: str | None = None, schedule_id: str | None = None,
+) -> str:
+    """Insert an open check-in; the caller holds the transaction."""
+    checkin_id = new_id("checkin")
+    store.conn.execute(
+        "INSERT INTO checkins (checkin_id, line_id, task_id, report_id, schedule_id, kind,"
+        " status, title, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+        (checkin_id, line_id, task_id, report_id, schedule_id, kind, title, summary,
+         format_utc(now)),
+    )
+    return checkin_id
+
+
+def checkin_list(store: Store, line_id: str | None, status: str | None) -> dict:
+    if line_id is not None:
+        store.get_line(line_id)
+    rows = store.conn.execute(
+        "SELECT checkin_id, line_id, task_id, report_id, schedule_id, kind, status, title,"
+        " summary, action, note FROM checkins"
+        " WHERE line_id = coalesce(?, line_id) AND status = coalesce(?, status) ORDER BY seq",
+        (line_id, status),
+    )
+    return {"checkins": [dict(row) for row in rows]}
+
+
+def checkin_approve(
+    store: Store, now: datetime, *, checkin_id: str, action: str, note: str | None,
+) -> dict:
+    with store.transaction():
+        checkin = store.conn.execute(
+            "SELECT * FROM checkins WHERE checkin_id = ?", (checkin_id,)
+        ).fetchone()
+        if checkin is None:
+            raise CrossCheckError(f"unknown check-in: {checkin_id}")
+        if checkin["status"] != "open":
+            raise CrossCheckError(f"check-in {checkin_id} is already resolved")
+        store.conn.execute(
+            "UPDATE checkins SET status = 'resolved', action = ?, note = ?, resolved_at = ?"
+            " WHERE checkin_id = ?",
+            (action, note, format_utc(now), checkin_id),
+        )
+        _apply(store, now, checkin, action)
+        line_status = store.get_line(checkin["line_id"])["status"]
+    return {
+        "checkin_id": checkin_id,
+        "line_id": checkin["line_id"],
+        "status": "resolved",
+        "action": action,
+        "line_status": line_status,
+    }
+
+
+def _apply(store: Store, now: datetime, checkin: sqlite3.Row, action: str) -> None:
+    """Side effects by (kind, action). Pairs not listed here have none."""
+    kind, line_id = checkin["kind"], checkin["line_id"]
+    if kind in HALT_KINDS and action == "continue":
+        store.conn.execute("UPDATE lines SET status = 'open' WHERE line_id = ?", (line_id,))
+        store.conn.execute(
+            "UPDATE charters SET rounds_since_checkin = 0, output_tokens_since_checkin = 0,"
+            " empty_rounds_streak = 0, token_limit_tripped = 0 WHERE line_id = ?", (line_id,)
+        )
+        _resume_schedules(store, now, "line_id", line_id, LINE_PAUSED)
+    elif kind == "unanswered_decisions" and action == "continue":
+        _resume_schedules(store, now, "schedule_id", checkin["schedule_id"], UNANSWERED)
+    elif kind == "fork_approval" and action in ("approve", "drop"):
+        store.conn.execute(
+            "UPDATE lines SET status = ? WHERE line_id = ? AND status = 'pending_approval'",
+            ("open" if action == "approve" else "stopped", line_id),
+        )
+
+
+def _resume_schedules(
+    store: Store, now: datetime, column: str, value: str, pause_reason: str,
+) -> None:
+    """Reactivate schedules paused for this reason; slots missed meanwhile are dropped."""
+    rows = store.conn.execute(
+        f"SELECT * FROM schedules WHERE {column} = ? AND status = 'paused' AND pause_reason = ?",
+        (value, pause_reason),
+    ).fetchall()
+    for row in rows:
+        due = next_slot(now, cadence=row["cadence"], at=row["at"],
+                        weekday=row["weekday"], day=row["day"])
+        store.conn.execute(
+            "UPDATE schedules SET status = 'active', pause_reason = NULL, next_due_at = ?"
+            " WHERE schedule_id = ?",
+            (format_utc(due), row["schedule_id"]),
+        )
