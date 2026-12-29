@@ -8,8 +8,8 @@ copy. Each claim is marked as `sourced`, `derived` or `guess`.
 It is Python standard library plus SQLite, with no runtime dependencies.
 
 **Available now:** lines, tasks, the safe fetcher, quote-verified reports,
-independent review, check-ins and synthesis. Scheduling and the autonomous runner
-are planned and not implemented yet.
+independent review, check-ins, synthesis and schedules. The autonomous runner is
+planned and not implemented yet.
 
 ## Concepts
 
@@ -24,6 +24,8 @@ are planned and not implemented yet.
   proposed next task.
 - **Synthesis:** a rollup of approved reports that cannot make a claim stronger
   than the findings behind it.
+- **Schedule:** a question asked again daily, weekly or monthly. A person approves
+  it before it runs.
 
 ## Install
 
@@ -97,6 +99,39 @@ python3 -m crosscheck synth due LINE_ID
 ```
 
 [docs/cli.md](docs/cli.md) describes every command, including the synthesis format.
+
+## Recurring questions
+
+```sh
+python3 -m crosscheck schedule create --line LINE_ID \
+    --question "Did the price change?" --decision-for "Reprice" --cadence daily --at 09:00
+python3 -m crosscheck schedule approve SCHEDULE_ID
+```
+
+Times are UTC. A schedule does nothing until it is approved, and changing it
+requires approval again.
+
+CrossCheck has no daemon. `crosscheck tick` creates the tasks that are due and
+exits, so run it from cron:
+
+```cron
+*/5 * * * * cd /path/to/crosscheck && python3 -m crosscheck --root /path/to/data tick
+```
+
+Overlapping ticks are safe: only one creates the task. If ticks were missed, the
+next one creates a single task covering all the missed slots. Tick at least every
+minute if `late` matters to you, because a task created more than 60 seconds after
+its slot is marked late.
+
+A schedule pauses itself after three reports in a row whose proposed next task
+nobody has answered. Change the number with `--pause-after`.
+
+To see what a schedule will do without waiting, set the clock with `--now`. Use a
+throwaway data directory, since the tasks it creates are real:
+
+```sh
+python3 -m crosscheck --root /tmp/cc-trial tick --now 2026-12-01T09:00:00Z
+```
 
 ## Behavior shared by all commands
 

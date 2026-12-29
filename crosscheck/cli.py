@@ -3,26 +3,36 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
 
-from . import checkins, commands, reviews, synthesis
+from . import checkins, commands, reviews, schedules, synthesis
 from .clock import parse_now
 from .errors import CrossCheckError
 from .store import Store
 
 MAX_BYTE_CAP = 1024**3
+MAX_PAUSE_AFTER = 1000
 
 
-def _byte_count(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError:
-        number = 0
-    if not 1 <= number <= MAX_BYTE_CAP:
-        raise argparse.ArgumentTypeError(f"must be an integer from 1 to {MAX_BYTE_CAP}")
-    return number
+def _between(low: int, high: int):
+    def parse(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            number = low - 1
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"must be an integer from {low} to {high}")
+        return number
+    return parse
+
+
+def _time_of_day(value: str) -> str:
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value):
+        raise argparse.ArgumentTypeError("must be a zero-padded 24-hour HH:MM time")
+    return value
 
 
 def _positive(value: str) -> int:
@@ -65,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # `init` has no handler: it is the one command that runs without a store.
     p = add(top, "init", "create or update the data directory")
-    p.add_argument("--max-source-bytes", type=_byte_count, metavar="N",
+    p.add_argument("--max-source-bytes", type=_between(1, MAX_BYTE_CAP), metavar="N",
                    help="size cap per saved source (initially 65536)")
 
     line = add_group("line", "manage lines of questions")
@@ -100,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("url", metavar="URL")
     p.add_argument("--allow-loopback", action="store_true",
                    help="permit loopback addresses (for tests only)")
-    p.add_argument("--max-bytes", type=_byte_count, metavar="N",
+    p.add_argument("--max-bytes", type=_between(1, MAX_BYTE_CAP), metavar="N",
                    help="size cap for this fetch (default: the stored cap)")
 
     report = add_group("report", "submit reports")
@@ -146,6 +156,54 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("line_id", metavar="LINE_ID")
     p.add_argument("synth_file", metavar="SYNTH_JSON")
     p.add_argument("--author", required=True)
+
+    def add_slot_options(p: argparse.ArgumentParser, *, required: bool) -> None:
+        def default(value: int) -> str:
+            return f" (default: {value})" if required else ""
+
+        p.add_argument("--cadence", required=required, choices=("daily", "weekly", "monthly"))
+        p.add_argument("--at", required=required, type=_time_of_day, metavar="HH:MM",
+                       help="UTC time of day")
+        p.add_argument("--weekday", type=_between(0, 6), metavar="0-6",
+                       help="weekly only: 0 is Monday, 6 is Sunday" + default(0))
+        p.add_argument("--day", type=_between(1, 28), metavar="1-28",
+                       help="monthly only: day of the month" + default(1))
+
+    schedule = add_group("schedule", "manage recurring questions")
+    p = add(schedule, "create", "propose a recurring question; it needs approval to run",
+            lambda s, now, a: schedules.schedule_create(
+                s, now, line_id=a.line, question=a.question, decision_for=a.decision_for,
+                cadence=a.cadence, at=a.at, weekday=a.weekday, day=a.day,
+                pause_after=a.pause_after))
+    p.add_argument("--line", required=True, metavar="LINE_ID")
+    p.add_argument("--question", required=True)
+    p.add_argument("--decision-for", required=True, help="the decision this answer serves")
+    add_slot_options(p, required=True)
+    p.add_argument("--pause-after", type=_between(1, MAX_PAUSE_AFTER), default=3, metavar="N",
+                   help="unanswered decisions in a row that pause it (default: 3)")
+    p = add(schedule, "approve", "activate a schedule that is pending approval",
+            lambda s, now, a: schedules.schedule_approve(s, now, a.schedule_id))
+    p.add_argument("schedule_id", metavar="SCHEDULE_ID")
+    p = add(schedule, "update", "change a schedule; it then needs approval again",
+            lambda s, now, a: schedules.schedule_update(
+                s, now, schedule_id=a.schedule_id, question=a.question, cadence=a.cadence,
+                at=a.at, weekday=a.weekday, day=a.day))
+    p.add_argument("schedule_id", metavar="SCHEDULE_ID")
+    p.add_argument("--question")
+    add_slot_options(p, required=False)
+    p = add(schedule, "pause", "pause an active schedule",
+            lambda s, now, a: schedules.schedule_pause(s, a.schedule_id, a.reason))
+    p.add_argument("schedule_id", metavar="SCHEDULE_ID")
+    p.add_argument("--reason", default="manual", help="(default: manual)")
+    p = add(schedule, "resume", "resume a paused schedule from its next slot",
+            lambda s, now, a: schedules.schedule_resume(s, now, a.schedule_id))
+    p.add_argument("schedule_id", metavar="SCHEDULE_ID")
+    p = add(schedule, "list", "list schedules",
+            lambda s, now, a: schedules.schedule_list(s, a.line))
+    p.add_argument("--line", metavar="LINE_ID")
+
+    add(top, "tick", "create tasks for schedules that are due",
+        lambda s, now, a: schedules.tick(s, now))
     return parser
 
 
@@ -197,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result = _run(args)
-    except (CrossCheckError, sqlite3.Error, OSError, UnicodeError) as exc:
+    except (CrossCheckError, sqlite3.Error, OSError, OverflowError, UnicodeError) as exc:
         print(f"crosscheck: error: {exc}", file=sys.stderr)
         return 1
     if getattr(args, "json", False):

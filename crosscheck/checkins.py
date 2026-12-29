@@ -5,7 +5,7 @@ from datetime import datetime
 
 from .clock import format_utc
 from .errors import CrossCheckError
-from .schedules import next_slot
+from .schedules import activate, pause
 from .store import Store, new_id
 
 # Kinds opened when a line is halted; `continue` lifts the halt.
@@ -78,7 +78,7 @@ def _apply(store: Store, now: datetime, checkin: sqlite3.Row, action: str) -> No
             " empty_rounds_streak = 0, token_limit_tripped = 0 WHERE line_id = ?", (line_id,)
         )
         _resume_schedules(store, now, "line_id", line_id, LINE_PAUSED)
-    elif kind == "unanswered_decisions" and action == "continue":
+    elif kind == UNANSWERED and action == "continue":
         _resume_schedules(store, now, "schedule_id", checkin["schedule_id"], UNANSWERED)
     elif kind == "fork_approval" and action in ("approve", "drop"):
         store.conn.execute(
@@ -96,10 +96,38 @@ def _resume_schedules(
         (value, pause_reason),
     ).fetchall()
     for row in rows:
-        due = next_slot(now, cadence=row["cadence"], at=row["at"],
-                        weekday=row["weekday"], day=row["day"])
-        store.conn.execute(
-            "UPDATE schedules SET status = 'active', pause_reason = NULL, next_due_at = ?"
-            " WHERE schedule_id = ?",
-            (format_utc(due), row["schedule_id"]),
-        )
+        activate(store, now, row)
+
+
+def pause_if_unanswered(
+    store: Store, now: datetime, *, schedule_id: str, task_id: str, report_id: str,
+) -> dict | None:
+    """Pause an active schedule whose latest reports all await a decision.
+
+    Counts back from its newest approved report to the first one without an open
+    `decision` check-in. Returns the check-in it opened, or None. The caller holds
+    the transaction.
+    """
+    schedule = store.conn.execute(
+        "SELECT * FROM schedules WHERE schedule_id = ?", (schedule_id,)
+    ).fetchone()
+    if schedule["status"] != "active":
+        return None
+    latest = store.conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM checkins WHERE checkins.report_id = reports.report_id"
+        " AND kind = 'decision' AND checkins.status = 'open') AS unanswered"
+        " FROM reports JOIN tasks USING (task_id)"
+        " WHERE schedule_id = ? AND reports.status = 'approved'"
+        " ORDER BY reports.seq DESC LIMIT ?",
+        (schedule_id, schedule["pause_after"]),
+    ).fetchall()
+    if len(latest) < schedule["pause_after"] or not all(row["unanswered"] for row in latest):
+        return None
+    pause(store, schedule_id, UNANSWERED)
+    title = f"Schedule paused: {schedule['question']}"
+    summary = f"The last {len(latest)} scheduled reports each await a decision."
+    checkin_id = open_checkin(
+        store, now, line_id=schedule["line_id"], kind=UNANSWERED, title=title, summary=summary,
+        task_id=task_id, report_id=report_id, schedule_id=schedule_id,
+    )
+    return {"checkin_id": checkin_id, "title": title, "summary": summary}

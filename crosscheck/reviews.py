@@ -3,10 +3,11 @@
 import json
 from datetime import datetime
 
-from .checkins import open_checkin
+from .checkins import open_checkin, pause_if_unanswered
 from .clock import format_utc
 from .errors import CrossCheckError
 from .evidence import origin_groups
+from .notify import notify
 from .schema import choice, load_json_object, objects, strings, text
 from .store import Store, new_id
 
@@ -110,7 +111,7 @@ def review_submit(
         store.conn.execute(
             "UPDATE reports SET status = ? WHERE report_id = ?", (status, row["report_id"])
         )
-        checkin_id = None
+        checkin_id = paused = None
         if status == "approved":
             store.conn.execute("UPDATE tasks SET status = 'closed' WHERE task_id = ?", (task_id,))
             chartered = store.conn.execute(
@@ -126,6 +127,18 @@ def review_submit(
                     else f"Decide next task: {next_task}",
                     summary=report["answer"],
                 )
+                if task["schedule_id"] and not done:
+                    paused = pause_if_unanswered(
+                        store, now, schedule_id=task["schedule_id"], task_id=task_id,
+                        report_id=row["report_id"],
+                    )
+    if paused:
+        notify(
+            store, now, event="schedule_paused", line_id=line_id, task_id=task_id,
+            report_id=row["report_id"], title=paused["title"], summary=paused["summary"],
+            recommended_action="Answer the open decisions, then continue the schedule.",
+            reply_args=["checkin", "approve", paused["checkin_id"], "--action", "continue"],
+        )
     return {
         "review_id": review_id,
         "report_id": row["report_id"],

@@ -105,13 +105,90 @@ Resolves an open check-in and records the action and note.
 | Kind | Action | Effect |
 |---|---|---|
 | `limit_rounds`, `limit_tokens`, `empty_rounds`, `escalation`, `worker_failed` | `continue` | Reopens the line, resets its limit counters and resumes the schedules the halt paused |
-| `unanswered_decisions` | `continue` | Resumes the schedule from its next future slot |
+| `unanswered_decisions` | `continue` | Resumes the schedule from its next future slot, if it is still paused for this reason |
 | `fork_approval` | `approve` | Opens the forked line |
 | `fork_approval` | `drop` | Stops the forked line |
 | any other combination | | Resolves the check-in only |
 
-At present only `decision` and `info` check-ins are created. The other kinds belong
-to scheduling and the autonomous runner, which are not implemented yet.
+At present only `decision`, `info` and `unanswered_decisions` check-ins are created.
+The other kinds belong to the autonomous runner, which is not implemented yet.
+
+## Schedules
+
+| Command | JSON result |
+|---|---|
+| `schedule create --line LINE_ID --question Q --decision-for D --cadence C --at HH:MM [--weekday 0-6] [--day 1-28] [--pause-after N]` | `schedule_id`, `line_id`, `status`, `next_due_at` |
+| `schedule approve SCHEDULE_ID` | `schedule_id`, `status`, `next_due_at` |
+| `schedule update SCHEDULE_ID [--question Q] [--cadence C] [--at HH:MM] [--weekday 0-6] [--day 1-28]` | `schedule_id`, `status`, `approval_reset`, `next_due_at` |
+| `schedule pause SCHEDULE_ID [--reason TEXT]` | `schedule_id`, `status`, `pause_reason` |
+| `schedule resume SCHEDULE_ID` | `schedule_id`, `status`, `next_due_at` |
+| `schedule list [--line LINE_ID]` | `schedules`: `schedule_id`, `line_id`, `question`, `cadence`, `at`, `status`, `pause_reason`, `last_run_at`, `next_due_at` |
+
+- `--cadence` is `daily`, `weekly` or `monthly`. `--at` is a zero-padded 24-hour
+  UTC time.
+- `--weekday` is for weekly schedules only: 0 is Monday (the default), 6 is Sunday.
+  `--day` is for monthly schedules only and defaults to 1.
+- `create` needs an open line. The schedule starts as `pending_approval`.
+- `approve` needs `pending_approval`, `pause` needs `active` and `resume` needs
+  `paused`. Any other status is refused.
+- `update` needs at least one option and always returns the schedule to
+  `pending_approval`. `approval_reset` is true if it was active.
+- `next_due_at` is always later than the current time. Slots that pass while a
+  schedule is paused or awaiting approval are dropped.
+
+### Automatic pause
+
+This applies to lines without an active charter. Approving a scheduled report that
+proposes a next task opens a `decision` check-in. When a schedule's latest `N`
+approved reports (`--pause-after`, default 3) all have that check-in still open,
+the schedule pauses with reason `unanswered_decisions` and a check-in of that kind
+opens. Resolving one of the decisions, or a report whose `next_task` is
+`none needed`, breaks the run.
+
+Continuing the schedule does not answer the decisions. If they stay open, the next
+report that proposes a task pauses it again.
+
+If `CROSSCHECK_NOTIFY_CMD` is set, that command is run without a shell and gets one
+JSON object on stdin:
+
+```json
+{"event": "schedule_paused", "timestamp": "2026-12-05T13:00:00Z", "line_id": "...",
+ "task_id": "...", "report_id": "...", "parent_line_id": null, "title": "...",
+ "summary": "...", "recommended_action": "...", "reply_cmd": "crosscheck ..."}
+```
+
+It has 5 seconds before it is killed. Its output is discarded, and the attempt is
+logged in the `notifications` table as `sent`, `failed` or `timeout`. A failure does
+not affect the review.
+
+## `tick`
+
+Creates tasks for active schedules on open lines that are due. Run it from
+[cron](../README.md#recurring-questions); there is no daemon.
+
+```json
+{"now": "2026-12-05T12:00:00Z",
+ "created_tasks": [{"task_id": "...", "schedule_id": "...", "late": true, "slots_covered": 3}],
+ "skipped_open": [{"schedule_id": "...", "open_task_id": "..."}],
+ "auto_paused": []}
+```
+
+- Each due schedule gets one task, however many slots were missed. `slots_covered`
+  counts them.
+- `late` is true if more than one slot is covered or the oldest is over 60 seconds
+  past.
+- If the schedule's previous task is still open, the slot is dropped and listed in
+  `skipped_open`.
+- Simultaneous ticks are safe: one creates the task and the others report nothing.
+- `auto_paused` is always empty. Automatic pauses happen in `review submit`.
+- Scheduled tasks have no author, so pass `--author` to `report submit`.
+
+To test a schedule, pass `--now` to each command to act as the clock:
+
+```sh
+python3 -m crosscheck schedule approve SCHEDULE_ID --now 2026-12-01T08:00:00Z
+python3 -m crosscheck tick --now 2026-12-01T09:00:00Z
+```
 
 ## `synth due LINE_ID [--threshold N]`
 

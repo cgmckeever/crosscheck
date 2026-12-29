@@ -103,8 +103,6 @@ SCHEMA = (
         last_review_seq INTEGER NOT NULL,
         created_at TEXT NOT NULL
     )""",
-    # No command creates schedules or charters yet. They exist because resolving
-    # a check-in must be able to resume the one and reset the other's counters.
     """CREATE TABLE IF NOT EXISTS schedules (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         schedule_id TEXT NOT NULL UNIQUE,
@@ -122,6 +120,8 @@ SCHEMA = (
         next_due_at TEXT NOT NULL,
         created_at TEXT NOT NULL
     )""",
+    # No command creates charters yet. The table exists because resolving a check-in
+    # must reset a charter's counters.
     """CREATE TABLE IF NOT EXISTS charters (
         line_id TEXT PRIMARY KEY REFERENCES lines(line_id),
         status TEXT NOT NULL CHECK (status IN ('pending_approval', 'active', 'paused')),
@@ -131,7 +131,18 @@ SCHEMA = (
         empty_rounds_streak INTEGER NOT NULL DEFAULT 0,
         token_limit_tripped INTEGER NOT NULL DEFAULT 0
     )""",
+    """CREATE TABLE IF NOT EXISTS notifications (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        notification_id TEXT NOT NULL UNIQUE,
+        event TEXT NOT NULL,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        status TEXT NOT NULL CHECK (status IN ('sent', 'failed', 'timeout')),
+        exit_code INTEGER,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
     "CREATE INDEX IF NOT EXISTS tasks_by_line ON tasks(line_id)",
+    "CREATE INDEX IF NOT EXISTS tasks_by_schedule ON tasks(schedule_id)",
     "CREATE INDEX IF NOT EXISTS sources_by_task ON sources(task_id)",
     "CREATE INDEX IF NOT EXISTS reports_by_task ON reports(task_id)",
     "CREATE INDEX IF NOT EXISTS reviews_by_report ON reviews(report_id)",

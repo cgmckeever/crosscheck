@@ -15,7 +15,7 @@ from .scrub import TRUNCATED, scrub
 from .store import Store, new_file, new_id
 
 
-def _require_text(value: str, flag: str) -> str:
+def require_text(value: str, flag: str) -> str:
     if not value.strip():
         raise CrossCheckError(f"{flag} must not be empty")
     return value
@@ -36,8 +36,8 @@ def _task_dict(row: sqlite3.Row) -> dict:
 
 
 def line_create(store: Store, now: datetime, *, title: str, goal: str) -> dict:
-    _require_text(title, "--title")
-    _require_text(goal, "--goal")
+    require_text(title, "--title")
+    require_text(goal, "--goal")
     line_id = new_id("line")
     with store.transaction():
         store.conn.execute(
@@ -68,8 +68,8 @@ def task_create(
     store: Store, now: datetime, *, line_id: str, question: str, decision_for: str,
     author: str | None,
 ) -> dict:
-    _require_text(question, "--question")
-    _require_text(decision_for, "--decision-for")
+    require_text(question, "--question")
+    require_text(decision_for, "--decision-for")
     author = (author or "").strip() or None
     task_id = new_id("task")
     with store.transaction():
