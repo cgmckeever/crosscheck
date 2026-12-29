@@ -1,0 +1,15 @@
+{
+  "goal": "Verify Q3 solar growth",
+  "in_scope": ["Q3 2026 solar output"],
+  "out_of_scope": ["Share prices"],
+  "follow_up_rules": [
+    {"id": "R-DEEPEN", "when": "A load-bearing claim rests on one source", "action": "follow_up"},
+    {"id": "R-FORK", "when": "A separate topic affects the goal", "action": "fork_line"},
+    {"id": "R-DONE", "when": "The growth figure is verified", "action": "emit_report"}
+  ],
+  "finished_when": "The Q3 growth figure is confirmed or refuted",
+  "must_escalate": ["Sources that contradict each other"],
+  "max_rounds": 3,
+  "max_open_questions": 2,
+  "max_output_tokens": 20000
+}

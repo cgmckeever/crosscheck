@@ -25,6 +25,20 @@ def text(obj: dict, key: str, where: str) -> str:
     return value
 
 
+def string(obj: dict, key: str, where: str) -> str:
+    value = obj.get(key)
+    if not isinstance(value, str):
+        raise CrossCheckError(f"{where}: `{key}` must be a string")
+    return value
+
+
+def integer(obj: dict, key: str, where: str, *, minimum: int) -> int:
+    value = obj.get(key)
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise CrossCheckError(f"{where}: `{key}` must be an integer of at least {minimum}")
+    return value
+
+
 def choice(obj: dict, key: str, allowed: tuple[str, ...], where: str) -> str:
     value = obj.get(key)
     if value not in allowed:

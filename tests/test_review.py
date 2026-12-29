@@ -126,11 +126,10 @@ class ReviewTests(PipelineTestCase):
                 (kind, "open", report_id, self.line_id))
 
     def test_only_an_active_charter_suppresses_the_checkin(self):
-        self.sql("INSERT INTO charters (line_id, status, body_json) VALUES (?, 'active', '{}')",
-                 self.line_id)
+        self.charter()
         self.approved()
         self.assertIsNone(self.last_review["checkin_id"])
-        self.sql("UPDATE charters SET status = 'paused'")
+        self.ok("charter", "pause", self.line_id)
         self.approved()
         self.assertIsNotNone(self.last_review["checkin_id"])
 

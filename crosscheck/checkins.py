@@ -29,6 +29,25 @@ def open_checkin(
     return checkin_id
 
 
+def halt_line(
+    store: Store, now: datetime, *, line_id: str, line_status: str, kind: str, title: str,
+    summary: str, task_id: str | None = None, report_id: str | None = None,
+) -> str:
+    """Pause or stop a line and its active schedules, and open a check-in saying why.
+
+    The caller holds the transaction.
+    """
+    store.conn.execute("UPDATE lines SET status = ? WHERE line_id = ?", (line_status, line_id))
+    store.conn.execute(
+        "UPDATE schedules SET status = 'paused', pause_reason = ?"
+        " WHERE line_id = ? AND status = 'active'", (LINE_PAUSED, line_id)
+    )
+    return open_checkin(
+        store, now, line_id=line_id, kind=kind, title=title, summary=summary,
+        task_id=task_id, report_id=report_id,
+    )
+
+
 def checkin_list(store: Store, line_id: str | None, status: str | None) -> dict:
     if line_id is not None:
         store.get_line(line_id)

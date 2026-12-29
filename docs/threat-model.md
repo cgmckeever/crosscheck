@@ -14,6 +14,11 @@ obeying it. Whoever builds the agent must present source text as untrusted data.
 A quote check does not help here: an injected sentence is really on the page, so
 quoting it passes.
 
+The same text reaches every worker in a `run`, including the reviewer and planner, so
+one page can mislead all of them. Give workers no tools and no secrets they do not
+need: they run as your user, with your environment, and CrossCheck does not sandbox
+them.
+
 ## Fetching (SSRF guard)
 
 The risk is a URL or redirect that makes CrossCheck read an internal service.
@@ -33,7 +38,7 @@ These refusals print `blocked_address`. `--allow-loopback` permits loopback only
 and exists for tests; do not use it with untrusted URLs.
 
 The guard does not stop an agent from leaking data to a *public* server through a
-URL it asks to fetch.
+URL it asks to fetch. During a `run`, nobody looks at those URLs first.
 
 ## Secret redaction
 
@@ -62,6 +67,15 @@ is scrubbed: URLs and report text are stored as given, so keep secrets out of th
 - Sources with the same final URL or identical saved bytes count as one origin,
   including through a chain of such matches.
 
+- A line runs on its own only under a charter a person approved. Any change except
+  lowering a limit needs approval again.
+- A follow-up or fork must cite a charter rule and an approved report. A forked line
+  does nothing until it is approved.
+- A line halts at its round limit, at its token limit, after two rounds in a row with
+  nothing new, and when a worker fails twice. Unknown token usage counts as over the
+  limit.
+- `run` puts worker output through the same checks as the manual commands.
+
 ## What rests on agents and people
 
 - **Whether the quote supports the claim.** The check proves the words are in the
@@ -70,7 +84,21 @@ is scrubbed: URLs and report text are stored as given, so keep secrets out of th
 - **Whether the source is right.** A faithful copy of a false page is still false.
 - **Honest labels.** Nothing detects a weak derivation, a claim wrongly marked as
   not load-bearing, or a missing caveat.
-- **Identity.** `--author` is a name, not a login.
+- **Identity.** `--author` is a name, not a login. In a `run`, `run:writer` and
+  `run:reviewer` are fixed labels: with one `--worker-cmd` they are the same program,
+  and usually the same model. Use a different `--reviewer-cmd` for a real second
+  opinion.
+- **Following the charter.** CrossCheck checks that a cited rule exists, not that its
+  condition is met or that a question is in scope. `finished_when` and
+  `must_escalate` are instructions to the planner, and nothing detects a planner that
+  ignores them.
+- **Reported usage.** Token counts and `found_new` come from the workers. One that
+  under-reports gets past the token limit, though not the round or step limits.
+- **When the limit trips.** Usage is known only after a call, so one call can overshoot
+  the token limit.
+- **Alerts.** Delivery is best effort. Titles and summaries can contain text that
+  agents wrote, and the Slack and Twilio examples send it to those services. The open
+  check-in is the record to rely on.
 - **Local access.** Hashes catch edits to saved files. Someone who can also edit
   `crosscheck.db` can change the hash to match.
 

@@ -120,8 +120,6 @@ SCHEMA = (
         next_due_at TEXT NOT NULL,
         created_at TEXT NOT NULL
     )""",
-    # No command creates charters yet. The table exists because resolving a check-in
-    # must reset a charter's counters.
     """CREATE TABLE IF NOT EXISTS charters (
         line_id TEXT PRIMARY KEY REFERENCES lines(line_id),
         status TEXT NOT NULL CHECK (status IN ('pending_approval', 'active', 'paused')),
@@ -130,6 +128,41 @@ SCHEMA = (
         output_tokens_since_checkin INTEGER NOT NULL DEFAULT 0,
         empty_rounds_streak INTEGER NOT NULL DEFAULT 0,
         token_limit_tripped INTEGER NOT NULL DEFAULT 0
+    )""",
+    # Reports whose round was counted by a decision. Each is counted at most once.
+    """CREATE TABLE IF NOT EXISTS counted_rounds (
+        report_id TEXT PRIMARY KEY REFERENCES reports(report_id),
+        line_id TEXT NOT NULL REFERENCES lines(line_id)
+    )""",
+    # `action` is what took effect; body_json holds what was asked for.
+    """CREATE TABLE IF NOT EXISTS decisions (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        decision_id TEXT NOT NULL UNIQUE,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        action TEXT NOT NULL,
+        stop_reason TEXT,
+        created_task_id TEXT REFERENCES tasks(task_id),
+        forked_line_id TEXT REFERENCES lines(line_id),
+        checkin_id TEXT REFERENCES checkins(checkin_id),
+        body_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    # tokens_out is NULL when the caller could not report it.
+    """CREATE TABLE IF NOT EXISTS metrics (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        metric_id TEXT NOT NULL UNIQUE,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        task_id TEXT REFERENCES tasks(task_id),
+        role TEXT NOT NULL CHECK (role IN ('writer', 'reviewer', 'planner', 'synthesizer')),
+        duration_ms INTEGER NOT NULL,
+        tokens_in INTEGER NOT NULL,
+        tokens_out INTEGER,
+        tokens_cached INTEGER NOT NULL,
+        cost_usd REAL,
+        adapter TEXT NOT NULL,
+        model TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        created_at TEXT NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS notifications (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,6 +180,7 @@ SCHEMA = (
     "CREATE INDEX IF NOT EXISTS reports_by_task ON reports(task_id)",
     "CREATE INDEX IF NOT EXISTS reviews_by_report ON reviews(report_id)",
     "CREATE INDEX IF NOT EXISTS checkins_by_line ON checkins(line_id)",
+    "CREATE INDEX IF NOT EXISTS metrics_by_line ON metrics(line_id)",
 )
 
 
@@ -219,6 +253,9 @@ class Store:
     def report_path(self, report_id: str) -> Path:
         return self.root / "reports" / f"{report_id}.md"
 
+    def brief_path(self, line_id: str) -> Path:
+        return self.root / "reports" / f"{line_id}-brief.md"
+
     def get_line(self, line_id: str) -> sqlite3.Row:
         row = self.conn.execute("SELECT * FROM lines WHERE line_id = ?", (line_id,)).fetchone()
         if row is None:
@@ -265,4 +302,19 @@ def new_file(path: Path, data: bytes):
         yield
     except BaseException:
         path.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def replaced_file(path: Path, data: bytes):
+    """Write a file for the block, restoring what was there before if it fails."""
+    previous = path.read_bytes() if path.exists() else None
+    try:
+        path.write_bytes(data)
+        yield
+    except BaseException:
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(previous)
         raise

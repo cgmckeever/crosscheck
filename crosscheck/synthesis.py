@@ -8,7 +8,7 @@ from .clock import format_utc
 from .errors import CrossCheckError
 from .evidence import STRENGTH, Basis, origin_groups, trace
 from .reviews import normalize_identity
-from .schema import choice, load_json_object, objects, strings, text
+from .schema import choice, objects, strings, text
 from .store import Store, new_id
 
 
@@ -87,9 +87,9 @@ def _resolve(ref: dict, reports: dict[str, ApprovedReport]) -> Basis:
 
 
 def synth_submit(
-    store: Store, now: datetime, *, line_id: str, author: str, synth_file: str,
+    store: Store, now: datetime, *, line_id: str, author: str, data: dict,
 ) -> dict:
-    synthesis = _validate(load_json_object(synth_file))
+    synthesis = _validate(data)
     author = author.strip()
     if not author:
         raise CrossCheckError("--author must not be empty")

@@ -5,11 +5,22 @@ You ask a question, `crosscheck` fetches the sources itself and hash-locks them,
 and a report is accepted only if every quote in it appears verbatim in a saved
 copy. Each claim is marked as `sourced`, `derived` or `guess`.
 
+You can work each step by hand, or give a line of questions a charter and let your
+own agents run it. Either way the same checks apply, and the result is a short
+brief with the quotes, sources and hashes behind it.
+
 It is Python standard library plus SQLite, with no runtime dependencies.
 
-**Available now:** lines, tasks, the safe fetcher, quote-verified reports,
-independent review, check-ins, synthesis and schedules. The autonomous runner is
-planned and not implemented yet.
+## How it works
+
+```text
+ask -> fetch -> report -> review -> decide -+-> next question
+                  ^          |              +-> fork, escalate or stop: a person decides
+                  +-returned-+              +-> brief
+```
+
+Agents propose; `crosscheck` checks and records. An agent never writes a saved
+source, approves its own report or raises its own limits.
 
 ## Concepts
 
@@ -26,6 +37,11 @@ planned and not implemented yet.
   than the findings behind it.
 - **Schedule:** a question asked again daily, weekly or monthly. A person approves
   it before it runs.
+- **Charter:** the contract for running a line without a person at each step: its
+  scope, follow-up rules and hard limits. A person approves it first.
+- **Round:** one approved report that a decision has acted on. Reports submitted as
+  unchanged do not count.
+- **Brief:** the closing document of a line, as Markdown and JSON.
 
 ## Install
 
@@ -37,7 +53,59 @@ python3 -m crosscheck --help
 
 `pip install .` also provides a `crosscheck` command.
 
-## Quickstart
+## Quickstart: an autonomous run
+
+This runs offline. The mock worker calls no model, and a local server stands in for
+the web.
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory examples &
+export MOCK_SOURCE_URL=http://127.0.0.1:8765/sample-source.txt
+
+python3 -m crosscheck init
+python3 -m crosscheck line create --title "Solar Q3" --goal "Verify Q3 solar growth"
+python3 -m crosscheck charter set LINE_ID examples/charter.json
+python3 -m crosscheck charter approve LINE_ID
+python3 -m crosscheck run LINE_ID --allow-loopback \
+    --worker-cmd "python3 examples/mock_worker.py" \
+    --notify-cmd "python3 examples/mock_notify.py"
+kill %1
+```
+
+`run` prints `stop_reason: finished` and a `report_path`. Open that file to read the
+brief. `--allow-loopback` is only for local trials like this one.
+
+`run` stops whenever a person is needed. See what is waiting, answer it, and run
+again to pick up where it stopped:
+
+```sh
+python3 -m crosscheck checkin list --status open
+python3 -m crosscheck checkin approve CHECKIN_ID --action continue
+python3 -m crosscheck metrics --line LINE_ID
+```
+
+### Connect your own agents
+
+A worker is any program that reads one JSON request on stdin and prints one JSON
+reply. Use different ones per role with `--writer-cmd`, `--reviewer-cmd` and
+`--planner-cmd`. An alert command gets one JSON event on stdin. Both formats are in
+[docs/cli.md](docs/cli.md#worker-protocol).
+
+| Example | Purpose |
+|---|---|
+| [mock_worker.py](examples/mock_worker.py) | Offline worker for all three roles |
+| [mock_notify.py](examples/mock_notify.py) | Offline alert receiver that writes to a file |
+| [charter.json](examples/charter.json) | Sample charter |
+| [sample-source.txt](examples/sample-source.txt) | Fictional page for the quickstart |
+| [claude-worker.sh](examples/claude-worker.sh) | Claude CLI worker template |
+| [notify-slack.sh](examples/notify-slack.sh) | Slack webhook template |
+| [notify-twilio.sh](examples/notify-twilio.sh) | Twilio SMS template |
+
+The last three use the network and your accounts. The tests run them only against
+stand-ins for `claude` and `curl`, so try them yourself before relying on them. Real
+models usually need more than the default 30 seconds: raise `--worker-timeout`.
+
+## Quickstart: by hand
 
 ```sh
 python3 -m crosscheck init
@@ -124,7 +192,9 @@ minute if `late` matters to you, because a task created more than 60 seconds aft
 its slot is marked late.
 
 A schedule pauses itself after three reports in a row whose proposed next task
-nobody has answered. Change the number with `--pause-after`.
+nobody has answered. Change the number with `--pause-after`. This does not apply to a
+line with an active charter, where the planner decides what comes next. There, follow
+`tick` with `crosscheck run LINE_ID` in cron. Do not let two runs of one line overlap.
 
 To see what a schedule will do without waiting, set the clock with `--now`. Use a
 throwaway data directory, since the tasks it creates are real:
@@ -143,7 +213,8 @@ python3 -m crosscheck --root /tmp/cc-trial tick --now 2026-12-01T09:00:00Z
 
 These flags work before or after the subcommand. Exit code `0` is success, `1` is
 a refusal and `2` is a usage error. Refusals print to stderr only and change
-nothing.
+nothing. A run or decision that halts at a limit is a success: it exits `0` and says
+why in `stop_reason`.
 
 ## Tests
 

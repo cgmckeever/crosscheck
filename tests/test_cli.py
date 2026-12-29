@@ -26,7 +26,10 @@ class InitTests(CliTestCase):
              "--cadence", "daily", "--at", "09:00"],
             ["schedule", "approve", "x"], ["schedule", "update", "x", "--at", "09:00"],
             ["schedule", "pause", "x"], ["schedule", "resume", "x"], ["schedule", "list"],
-            ["tick"],
+            ["tick"], ["charter", "set", "x", "none.json"], ["charter", "approve", "x"],
+            ["charter", "show", "x"], ["charter", "pause", "x"], ["decide", "x", "none.json"],
+            ["tokens", "record", "--line", "x", "--role", "writer"], ["metrics"], ["status"],
+            ["run", "x", "--worker-cmd", "true"],
         ):
             with self.subTest(args=args):
                 self.refused(*args)

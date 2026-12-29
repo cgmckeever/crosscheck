@@ -21,6 +21,15 @@ DOC = (
 QUOTE = "Solar output rose by 18 percent in Q3 2026"
 
 
+CHARTER = {
+    "goal": "G", "in_scope": ["output"], "out_of_scope": [],
+    "follow_up_rules": [{"id": "R1", "when": "A gap remains", "action": "follow_up"},
+                        {"id": "R2", "when": "A new topic", "action": "fork_line"}],
+    "finished_when": "Answered", "must_escalate": [],
+    "max_rounds": 5, "max_open_questions": 3, "max_output_tokens": 1000,
+}
+
+
 class CliTestCase(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="crosscheck-test-")
@@ -187,6 +196,13 @@ class PipelineTestCase(CliTestCase):
         self.last_review = self.review(task_id, {f["id"]: "holds" for f in findings}, **changes)
         self.assertEqual(self.last_review["report_status"], "approved")
         return report_id
+
+    def charter(self, line_id=None, **changes):
+        """Set and approve a charter with rules R1 (follow_up) and R2 (fork_line)."""
+        line_id = line_id or self.line_id
+        path = self.write_json({**CHARTER, **changes}, "charter.json")
+        if self.ok("charter", "set", line_id, path)["status"] != "active":
+            self.ok("charter", "approve", line_id)
 
     def sql(self, statement, *values):
         from crosscheck.store import Store

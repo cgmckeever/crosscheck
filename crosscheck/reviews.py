@@ -3,12 +3,13 @@
 import json
 from datetime import datetime
 
+from .charters import active_charter
 from .checkins import open_checkin, pause_if_unanswered
 from .clock import format_utc
 from .errors import CrossCheckError
 from .evidence import origin_groups
-from .notify import notify
-from .schema import choice, load_json_object, objects, strings, text
+from .notify import Notifier
+from .schema import choice, objects, string, strings, text
 from .store import Store, new_id
 
 VERDICTS = ("holds", "overstated", "not_supported", "could_not_check")
@@ -32,7 +33,7 @@ def validate_review(data: dict, findings: list[dict]) -> dict:
         checks[finding_id] = {
             "finding_id": finding_id,
             "verdict": choice(raw, "verdict", VERDICTS, where),
-            "note": _string(raw, "note", where),
+            "note": string(raw, "note", where),
         }
     missing = [f["id"] for f in findings if f["load_bearing"] and f["id"] not in checks]
     if missing:
@@ -43,16 +44,9 @@ def validate_review(data: dict, findings: list[dict]) -> dict:
     return {
         "checks": list(checks.values()),
         "counter_search_note": text(data, "counter_search_note", "review"),
-        "overall_note": _string(data, "overall_note", "review"),
+        "overall_note": string(data, "overall_note", "review"),
         "contradicts_reports": contradicts,
     }
-
-
-def _string(obj: dict, key: str, where: str) -> str:
-    value = obj.get(key)
-    if not isinstance(value, str):
-        raise CrossCheckError(f"{where}: `{key}` must be a string")
-    return value
 
 
 def _single_source_warnings(findings: list[dict], origins: dict[str, str]) -> list[str]:
@@ -63,9 +57,9 @@ def _single_source_warnings(findings: list[dict], origins: dict[str, str]) -> li
 
 
 def review_submit(
-    store: Store, now: datetime, *, task_id: str, reviewer: str, review_file: str,
+    store: Store, now: datetime, *, task_id: str, reviewer: str, data: dict,
+    notifier: Notifier,
 ) -> dict:
-    data = load_json_object(review_file)
     reviewer = reviewer.strip()
     if not reviewer:
         raise CrossCheckError("--reviewer must not be empty")
@@ -114,10 +108,7 @@ def review_submit(
         checkin_id = paused = None
         if status == "approved":
             store.conn.execute("UPDATE tasks SET status = 'closed' WHERE task_id = ?", (task_id,))
-            chartered = store.conn.execute(
-                "SELECT 1 FROM charters WHERE line_id = ? AND status = 'active'", (line_id,)
-            ).fetchone()
-            if not chartered:
+            if active_charter(store, line_id) is None:
                 next_task = report["next_task"].strip()
                 done = next_task.lower() == "none needed"
                 checkin_id = open_checkin(
@@ -133,7 +124,7 @@ def review_submit(
                         report_id=row["report_id"],
                     )
     if paused:
-        notify(
+        notifier.send(
             store, now, event="schedule_paused", line_id=line_id, task_id=task_id,
             report_id=row["report_id"], title=paused["title"], summary=paused["summary"],
             recommended_action="Answer the open decisions, then continue the schedule.",

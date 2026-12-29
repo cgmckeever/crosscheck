@@ -7,10 +7,10 @@ from contextlib import ExitStack
 from datetime import datetime
 
 from . import fetcher
+from .charters import require_question_room
 from .clock import format_utc
 from .errors import CrossCheckError
 from .reports import render_markdown, validate_report
-from .schema import load_json_object
 from .scrub import TRUNCATED, scrub
 from .store import Store, new_file, new_id
 
@@ -64,6 +64,20 @@ def line_close(store: Store, line_id: str) -> dict:
     return {"line_id": line_id, "status": "closed"}
 
 
+def insert_task(
+    store: Store, now: datetime, *, line_id: str, question: str, decision_for: str,
+    author: str | None = None,
+) -> str:
+    """Insert an open, unscheduled task; the caller holds the transaction."""
+    task_id = new_id("task")
+    store.conn.execute(
+        "INSERT INTO tasks (task_id, line_id, question, decision_for, author, status,"
+        " created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)",
+        (task_id, line_id, question, decision_for, author, format_utc(now)),
+    )
+    return task_id
+
+
 def task_create(
     store: Store, now: datetime, *, line_id: str, question: str, decision_for: str,
     author: str | None,
@@ -71,13 +85,12 @@ def task_create(
     require_text(question, "--question")
     require_text(decision_for, "--decision-for")
     author = (author or "").strip() or None
-    task_id = new_id("task")
     with store.transaction():
         store.require_open_line(line_id)
-        store.conn.execute(
-            "INSERT INTO tasks (task_id, line_id, question, decision_for, author, status,"
-            " created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)",
-            (task_id, line_id, question, decision_for, author, format_utc(now)),
+        require_question_room(store, line_id)
+        task_id = insert_task(
+            store, now, line_id=line_id, question=question, decision_for=decision_for,
+            author=author,
         )
     return {
         "task_id": task_id,
@@ -170,10 +183,9 @@ def fetch(
 
 
 def report_submit(
-    store: Store, now: datetime, *, task_id: str, report_file: str, author: str | None,
+    store: Store, now: datetime, *, task_id: str, data: dict, author: str | None,
     changed: bool,
 ) -> dict:
-    data = load_json_object(report_file)
     report_id = new_id("report")
     path = store.report_path(report_id)
     created_at = format_utc(now)

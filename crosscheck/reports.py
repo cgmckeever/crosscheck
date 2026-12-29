@@ -118,14 +118,14 @@ def _check_derivations(findings: dict[str, dict]) -> None:
         raise CrossCheckError(f"circular derivation: {' -> '.join(exc.args[1])}") from None
 
 
-def _inline(value: str) -> str:
+def inline(value: str) -> str:
     """Flatten to one line and neutralize HTML, links, images and code spans."""
     value = normalize(value).replace("&", "&amp;").replace("<", "&lt;")
     return re.sub(r"([\\`\[\]])", r"\\\1", value)
 
 
-def _block(text: str) -> list[str]:
-    return [f"> {_inline(line)}".rstrip() for line in text.strip().splitlines()]
+def block(text: str) -> list[str]:
+    return [f"> {inline(line)}".rstrip() for line in text.strip().splitlines()]
 
 
 def render_markdown(
@@ -133,19 +133,19 @@ def render_markdown(
     created_at: str, source_urls: dict[str, str],
 ) -> str:
     out = [
-        f"# {_inline(report['question'])}",
+        f"# {inline(report['question'])}",
         "",
         f"- Report: {report_id}",
         f"- Task: {task_id}",
-        f"- Author: {_inline(author)}",
+        f"- Author: {inline(author)}",
         f"- Submitted: {created_at}",
         f"- Changed since last report: {'yes' if changed else 'no'}",
         "",
         "## Answer",
         "",
-        *_block(report["answer"]),
+        *block(report["answer"]),
         "",
-        f"**Confidence:** {report['confidence']}. {_inline(report['confidence_why'])}",
+        f"**Confidence:** {report['confidence']}. {inline(report['confidence_why'])}",
         "",
         "## Findings",
     ]
@@ -153,22 +153,22 @@ def render_markdown(
         weight = ", load-bearing" if finding["load_bearing"] else ""
         out += [
             "",
-            f"### {_inline(finding['id'])} ({finding['mark']}{weight})",
+            f"### {inline(finding['id'])} ({finding['mark']}{weight})",
             "",
-            _inline(finding["claim"]),
+            inline(finding["claim"]),
         ]
         if finding["mark"] == "sourced":
             out += [
                 "",
-                *_block(normalize(finding["quote"])),
+                *block(normalize(finding["quote"])),
                 "",
-                f"Source: {finding['source_id']}, {_inline(source_urls[finding['source_id']])}"
+                f"Source: {finding['source_id']}, {inline(source_urls[finding['source_id']])}"
                 f" (read {finding['read_date']})",
             ]
         elif finding["mark"] == "derived":
-            parents = ", ".join(_inline(parent) for parent in finding["derived_from"])
-            out += ["", f"Derived from {parents}: {_inline(finding['derivation'])}"]
+            parents = ", ".join(inline(parent) for parent in finding["derived_from"])
+            out += ["", f"Derived from {parents}: {inline(finding['derivation'])}"]
     out += ["", "## Not found", ""]
-    out += [f"- {_inline(item)}" for item in report["not_found"]] or ["Nothing listed."]
-    out += ["", "## Next task", "", _inline(report["next_task"]), ""]
+    out += [f"- {inline(item)}" for item in report["not_found"]] or ["Nothing listed."]
+    out += ["", "## Next task", "", inline(report["next_task"]), ""]
     return "\n".join(out)

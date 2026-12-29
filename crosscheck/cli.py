@@ -6,15 +6,22 @@ import os
 import re
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from . import checkins, commands, reviews, schedules, synthesis
+from . import (
+    charters, checkins, commands, decisions, metrics, reviews, runner, schedules, synthesis,
+)
 from .clock import parse_now
 from .errors import CrossCheckError
+from .notify import TIMEOUT_SECONDS, Notifier
+from .schema import load_json_object
 from .store import Store
 
 MAX_BYTE_CAP = 1024**3
 MAX_PAUSE_AFTER = 1000
+MAX_COUNT = 10**15  # keeps sums of recorded metrics inside SQLite's integers
+MAX_TIMEOUT = 86400
 
 
 def _between(low: int, high: int):
@@ -43,6 +50,24 @@ def _positive(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be an integer of at least 1")
     return number
+
+
+def _count_or_null(value: str) -> int | None:
+    return None if value == "null" else _between(0, MAX_COUNT)(value)
+
+
+def _number(low: float, high: float, *, above: bool = False):
+    """Parse a float in [low, high], or in (low, high] with `above`."""
+    def parse(value: str) -> float:
+        try:
+            number = float(value)
+        except ValueError:
+            number = float("nan")
+        if not low <= number <= high or (above and number == low):
+            bounds = f"above {low} and at most {high}" if above else f"from {low} to {high}"
+            raise argparse.ArgumentTypeError(f"must be a number {bounds}")
+        return number
+    return parse
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -116,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     report = add_group("report", "submit reports")
     p = add(report, "submit", "verify and store a report",
             lambda s, now, a: commands.report_submit(
-                s, now, task_id=a.task_id, report_file=a.report_file,
+                s, now, task_id=a.task_id, data=load_json_object(a.report_file),
                 author=a.author, changed=a.changed))
     p.add_argument("task_id", metavar="TASK_ID")
     p.add_argument("report_file", metavar="REPORT_JSON")
@@ -127,7 +152,8 @@ def build_parser() -> argparse.ArgumentParser:
     review = add_group("review", "review submitted reports")
     p = add(review, "submit", "approve or return a task's submitted report",
             lambda s, now, a: reviews.review_submit(
-                s, now, task_id=a.task_id, reviewer=a.reviewer, review_file=a.review_file))
+                s, now, task_id=a.task_id, reviewer=a.reviewer,
+                data=load_json_object(a.review_file), notifier=Notifier()))
     p.add_argument("task_id", metavar="TASK_ID")
     p.add_argument("review_file", metavar="REVIEW_JSON")
     p.add_argument("--reviewer", required=True, help="must differ from the report's author")
@@ -152,7 +178,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="newly approved reports that make one due (default: 3)")
     p = add(synth, "submit", "verify and store a synthesis",
             lambda s, now, a: synthesis.synth_submit(
-                s, now, line_id=a.line_id, author=a.author, synth_file=a.synth_file))
+                s, now, line_id=a.line_id, author=a.author,
+                data=load_json_object(a.synth_file)))
     p.add_argument("line_id", metavar="LINE_ID")
     p.add_argument("synth_file", metavar="SYNTH_JSON")
     p.add_argument("--author", required=True)
@@ -204,6 +231,83 @@ def build_parser() -> argparse.ArgumentParser:
 
     add(top, "tick", "create tasks for schedules that are due",
         lambda s, now, a: schedules.tick(s, now))
+
+    charter = add_group("charter", "manage the contract for running a line on its own")
+    p = add(charter, "set", "propose or change a charter; it needs approval to take effect",
+            lambda s, now, a: charters.charter_set(s, a.line_id, load_json_object(a.charter_file)))
+    p.add_argument("line_id", metavar="LINE_ID")
+    p.add_argument("charter_file", metavar="CHARTER_JSON")
+    for name, help_text, function in (
+        ("approve", "activate a pending or paused charter", charters.charter_approve),
+        ("show", "show a charter and its counters", charters.charter_show),
+        ("pause", "suspend an active charter", charters.charter_pause),
+    ):
+        p = add(charter, name, help_text,
+                lambda s, now, a, function=function: function(s, a.line_id))
+        p.add_argument("line_id", metavar="LINE_ID")
+
+    def add_notify_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--notify-cmd", metavar="CMD",
+                       help="alert command (default: $CROSSCHECK_NOTIFY_CMD)")
+        p.add_argument("--notify-timeout", type=_number(0, MAX_TIMEOUT, above=True),
+                       metavar="SEC", help=f"(default: {TIMEOUT_SECONDS:g})")
+
+    p = add(top, "decide", "apply a decision to a chartered line",
+            lambda s, now, a: decisions.decide(
+                s, now, line_id=a.line_id, data=load_json_object(a.decision_file),
+                notifier=Notifier(a.notify_cmd, a.notify_timeout)))
+    p.add_argument("line_id", metavar="LINE_ID")
+    p.add_argument("decision_file", metavar="DECISION_JSON")
+    add_notify_options(p)
+
+    tokens = add_group("tokens", "record token usage")
+    p = add(tokens, "record", "record one agent call; may trip the charter's token limit",
+            lambda s, now, a: metrics.tokens_record(
+                s, now, line_id=a.line, role=a.role, task_id=a.task, tokens_in=a.tokens_in,
+                tokens_out=a.tokens_out, tokens_cached=a.tokens_cached,
+                duration_ms=a.duration_ms, cost_usd=a.cost_usd, adapter=a.adapter,
+                model=a.model, outcome=a.outcome,
+                notifier=Notifier(a.notify_cmd, a.notify_timeout)))
+    p.add_argument("--line", required=True, metavar="LINE_ID")
+    p.add_argument("--role", required=True, choices=metrics.ROLES)
+    p.add_argument("--task", metavar="TASK_ID")
+    p.add_argument("--tokens-out", type=_count_or_null, metavar="N|null",
+                   help="null or omitted means unknown, which halts a chartered line")
+    for flag in ("--tokens-in", "--tokens-cached", "--duration-ms"):
+        p.add_argument(flag, type=_between(0, MAX_COUNT), default=0, metavar="N")
+    p.add_argument("--cost-usd", type=_number(0, MAX_COUNT), metavar="F")
+    for flag in ("--adapter", "--model", "--outcome"):
+        p.add_argument(flag, default="")
+    add_notify_options(p)
+
+    p = add(top, "metrics", "total time, tokens and cost, by role and by task",
+            lambda s, now, a: metrics.metrics(s, a.line))
+    p.add_argument("--line", metavar="LINE_ID")
+    p = add(top, "status", "summarize lines, open check-ins and active schedules",
+            lambda s, now, a: metrics.status(s, a.line))
+    p.add_argument("--line", metavar="LINE_ID")
+
+    p = add(top, "run", "work a chartered line with agent commands until it halts",
+            lambda s, now, a: runner.run(
+                s, lambda: _now(a), line_id=a.line_id,
+                commands=runner.resolve_commands(
+                    {role: getattr(a, f"{role}_cmd") for role in runner.STEPS}, a.worker_cmd),
+                notifier=Notifier(a.notify_cmd, a.notify_timeout),
+                allow_loopback=a.allow_loopback, max_steps=a.max_steps,
+                worker_timeout=a.worker_timeout))
+    p.add_argument("line_id", metavar="LINE_ID")
+    p.add_argument("--worker-cmd", metavar="CMD",
+                   help="command for every role (default: $CROSSCHECK_WORKER_CMD)")
+    for role in runner.STEPS:
+        p.add_argument(f"--{role}-cmd", metavar="CMD",
+                       help=f"overrides --worker-cmd (default: $CROSSCHECK_{role.upper()}_CMD)")
+    p.add_argument("--allow-loopback", action="store_true",
+                   help="let workers fetch loopback addresses (for tests only)")
+    p.add_argument("--max-steps", type=_positive, default=30, metavar="N",
+                   help="worker calls before stopping (default: 30)")
+    p.add_argument("--worker-timeout", type=_number(0, MAX_TIMEOUT, above=True), default=30.0,
+                   metavar="SEC", help="(default: 30)")
+    add_notify_options(p)
     return parser
 
 
@@ -216,8 +320,12 @@ def _resolve_root(args: argparse.Namespace) -> Path:
     return Path(root).resolve()
 
 
+def _now(args: argparse.Namespace) -> datetime:
+    return parse_now(getattr(args, "now", os.environ.get("CROSSCHECK_NOW") or None))
+
+
 def _run(args: argparse.Namespace) -> dict:
-    now = parse_now(getattr(args, "now", os.environ.get("CROSSCHECK_NOW") or None))
+    now = _now(args)
     root = _resolve_root(args)
     if not hasattr(args, "handler"):
         cap = Store.initialize(root, args.max_source_bytes)

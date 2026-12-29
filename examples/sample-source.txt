@@ -1,0 +1,4 @@
+Example Energy Agency, quarterly bulletin (fictional sample data)
+
+Solar output rose by 18 percent in Q3 2026 across all monitored plants.
+Two of the forty plants reported no data for August.

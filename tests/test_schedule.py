@@ -306,8 +306,7 @@ class AutoPauseTests(ScheduleTestCase):
         self.assertEqual(self.open_checkins("unanswered_decisions"), [])
 
     def test_chartered_lines_do_not_auto_pause(self):
-        self.sql("INSERT INTO charters (line_id, status, body_json) VALUES (?, 'active', '{}')",
-                 self.line_id)
+        self.charter()
         schedule_id = self.active("--pause-after", "1")
         self.run_once()
         self.assert_status(schedule_id, "active")
