@@ -1,0 +1,185 @@
+"""The data directory: SQLite database, saved sources and rendered reports."""
+
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from .errors import CrossCheckError
+
+DEFAULT_MAX_SOURCE_BYTES = 65536
+
+# `seq` is an alias of SQLite's rowid: all "latest"/"oldest" queries order by it.
+SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS lines (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        line_id TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN
+            ('open', 'pending_approval', 'paused', 'stopped', 'closed')),
+        parent_line_id TEXT REFERENCES lines(line_id),
+        parent_report_id TEXT,
+        parent_finding_id TEXT,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS tasks (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL UNIQUE,
+        line_id TEXT NOT NULL REFERENCES lines(line_id),
+        question TEXT NOT NULL,
+        decision_for TEXT NOT NULL,
+        author TEXT,
+        status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+        scheduled INTEGER NOT NULL DEFAULT 0,
+        schedule_id TEXT,
+        late INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sources (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id TEXT NOT NULL UNIQUE,
+        task_id TEXT NOT NULL REFERENCES tasks(task_id),
+        url TEXT NOT NULL,
+        final_url TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        truncated INTEGER NOT NULL,
+        redactions_count INTEGER NOT NULL,
+        fetched_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS reports (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        report_id TEXT NOT NULL UNIQUE,
+        task_id TEXT NOT NULL REFERENCES tasks(task_id),
+        author TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('submitted', 'approved', 'returned')),
+        changed INTEGER NOT NULL,
+        body_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS tasks_by_line ON tasks(line_id)",
+    "CREATE INDEX IF NOT EXISTS sources_by_task ON sources(task_id)",
+    "CREATE INDEX IF NOT EXISTS reports_by_task ON reports(task_id)",
+)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+class Store:
+    def __init__(self, root: Path, conn: sqlite3.Connection):
+        self.root = root
+        self.conn = conn
+
+    @staticmethod
+    def db_path(root: Path) -> Path:
+        return root / "crosscheck.db"
+
+    @classmethod
+    def initialize(cls, root: Path, max_source_bytes: int | None) -> int:
+        """Create or update the data directory; return the stored byte cap."""
+        for directory in (root, root / "sources", root / "reports"):
+            directory.mkdir(parents=True, exist_ok=True)
+        with closing(_connect(cls.db_path(root), create=True)) as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            store = cls(root, conn)
+            with store.transaction():
+                for statement in SCHEMA:
+                    conn.execute(statement)
+                conn.execute(
+                    "INSERT OR IGNORE INTO settings VALUES ('max_source_bytes', ?)",
+                    (str(DEFAULT_MAX_SOURCE_BYTES),),
+                )
+                if max_source_bytes is not None:
+                    conn.execute(
+                        "UPDATE settings SET value = ? WHERE key = 'max_source_bytes'",
+                        (str(max_source_bytes),),
+                    )
+            return store.max_source_bytes()
+
+    @classmethod
+    @contextmanager
+    def open(cls, root: Path):
+        """Open an existing data directory; never creates anything."""
+        path = cls.db_path(root)
+        if not path.is_file():
+            raise CrossCheckError(f"not initialized: {path} not found (run `crosscheck init`)")
+        with closing(_connect(path, create=False)) as conn:
+            yield cls(root, conn)
+
+    @contextmanager
+    def transaction(self):
+        """Hold the write lock for the block; roll back on any exception."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.conn.execute("COMMIT")
+        except BaseException:
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
+            raise
+
+    def max_source_bytes(self) -> int:
+        row = self.conn.execute(
+            "SELECT value FROM settings WHERE key = 'max_source_bytes'"
+        ).fetchone()
+        return int(row["value"])
+
+    def source_path(self, source_id: str) -> Path:
+        return self.root / "sources" / f"{source_id}.txt"
+
+    def report_path(self, report_id: str) -> Path:
+        return self.root / "reports" / f"{report_id}.md"
+
+    def get_line(self, line_id: str) -> sqlite3.Row:
+        row = self.conn.execute("SELECT * FROM lines WHERE line_id = ?", (line_id,)).fetchone()
+        if row is None:
+            raise CrossCheckError(f"unknown line: {line_id}")
+        return row
+
+    def get_task(self, task_id: str) -> sqlite3.Row:
+        row = self.conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise CrossCheckError(f"unknown task: {task_id}")
+        return row
+
+    def require_open_line(self, line_id: str) -> sqlite3.Row:
+        line = self.get_line(line_id)
+        if line["status"] != "open":
+            raise CrossCheckError(f"line {line_id} is {line['status']}, not open")
+        return line
+
+    def require_open_task(self, task_id: str) -> sqlite3.Row:
+        """Return the task if both it and its line accept new work."""
+        task = self.get_task(task_id)
+        if task["status"] != "open":
+            raise CrossCheckError(f"task {task_id} is {task['status']}, not open")
+        self.require_open_line(task["line_id"])
+        return task
+
+
+def _connect(path: Path, *, create: bool) -> sqlite3.Connection:
+    mode = "rwc" if create else "rw"
+    conn = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+@contextmanager
+def new_file(path: Path, data: bytes):
+    """Write a new file for the block, deleting it again if the block fails."""
+    handle = open(path, "xb")
+    try:
+        with handle:
+            handle.write(data)
+        yield
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
