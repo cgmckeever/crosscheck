@@ -6,12 +6,19 @@
 
 ## What CrossCheck Is
 
-**CrossCheck** (`crosscheck`) is a standalone, zero-dependency Python 3.11+ / SQLite research runner designed to verify claims rather than take an agent's word for them. Given a **line of questions**, a one-page **charter** of follow-up rules, and hard caps on rounds, open questions, and tokens, it drives an autonomous **ask → fetch → verify → source-check → decide** loop — on demand or on a schedule — where:
+**CrossCheck** (`crosscheck`) is a standalone, zero-dependency Python 3.11+ / SQLite **autonomous fact-gatherer and research runner** (usable on demand or on a schedule).
 
-- The tool itself fetches and SHA-256-locks every source snapshot (with SSRF/redirect guards, byte caps, and secret scrubbing).
-- Every `sourced` finding must carry a verbatim quote verified against the unmodified saved copy (refusing quotes over `[REDACTED]` or `[TRUNCATED]` spans).
-- Independent Source-Checker reviews enforce `reviewer != author`, return unsupported or overstated load-bearing claims, and feed epistemic syntheses where **guesses can never be laundered into facts** (even across multi-hop derivations or repeated reports) and **shared URLs or identical hashes deduplicate via union-find** to a single independent origin.
-- Fake-clock scheduling (`tick --now`), autonomous charter brakes (fail-closed on missing output-token counts, `max_rounds`, `max_open_questions`, 2-empty-round auto-stop, quiet-schedule token accounting), human-approved `fork_line` spawning, per-role stdin/stdout JSON worker adapters, black-box `notify_cmd` alerts, and timing/token metrics are all enforced deterministically in SQLite.
+**How it works in 3 steps:**
+
+1. **You give it a research question (or recurring schedule) and a one-page charter** defining what follow-ups are allowed, when to propose a new branch of inquiry, and hard caps on rounds, open questions, and tokens.
+2. **It queues tasks and runs the research loop** — dispatching a worker agent to gather sources and write findings, passing the report to an independent reviewer to check every quote and claim, and deciding whether to queue a follow-up, fork a new line of research, or conclude.
+3. **It delivers a verified decision brief** — complete with source citations, timing/token metrics, and optional Slack, Twilio, or webhook alerts — and halts cleanly for human sign-off whenever a charter limit or fork triggers.
+
+**Why it doesn't just trust a single agent loop** (all enforced deterministically in Python + SQLite):
+
+- **Locked evidence:** The tool itself fetches and SHA-256-hashes every source snapshot (with SSRF/redirect guards, byte caps, and secret scrubbing) and refuses any `sourced` finding whose verbatim quote does not appear in the unmodified saved copy.
+- **No fact laundering:** An independent reviewer (`reviewer != author`) returns unsupported claims, and syntheses enforce epistemic non-inflation (**guesses can never be promoted into facts**, even across multi-hop derivations or repeated reports) plus union-find deduplication so repeated URLs or identical hashes count as a single origin.
+- **Deterministic controls & adapters:** Fake-clock scheduling (`tick --now`), fail-closed token/round/empty-round brakes, human-approved `fork_line` spawning, swappable stdin/stdout JSON worker adapters per role, black-box `notify_cmd` alert hooks, and per-run timing/token metrics.
 
 ---
 
